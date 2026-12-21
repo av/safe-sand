@@ -30,7 +30,14 @@ let adsInitialized = false;
 const unlocked = () => state.pro || Date.now() < state.passUntil;
 const locked = (k) => !FREE.includes(k) && !unlocked();
 
-if (native && locked(store.get('preset', 'river'))) store.set('preset', 'river');
+if (native) {
+  if (locked(store.get('preset', 'river'))) store.set('preset', 'river');
+  const url = new URL(location.href);
+  if (url.searchParams.has('sand') && locked(url.searchParams.get('sand'))) {
+    url.searchParams.delete('sand');
+    history.replaceState(history.state, '', url);
+  }
+}
 
 const css = `
   .swatch.locked i { position: relative; }

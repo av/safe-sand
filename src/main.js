@@ -51,7 +51,9 @@ let needsDraw = true;
 let statsSeen = false;
 let emptySince = 0;
 let emptyShown = false;
-let seed = Number(params.get('seed')) || (Date.now() % 100000);
+const requestedSeed = Number(params.get('seed') || NaN);
+let nextSeed = Number.isFinite(requestedSeed) ? requestedSeed : Date.now() % 100000;
+let pourSeed = nextSeed;
 const storedLevel = Number(store.get('quality', 0));
 const perf = {
   level: Number.isInteger(storedLevel) ? Math.max(0, Math.min(QUALITY.length - 1, storedLevel - 1)) : 0,
@@ -148,7 +150,8 @@ function resetWorld(intro, amount = 1) {
     replacing(sim, () => sim.resize(W, H, particleBudget(W * H)));
   }
   sim.setPreset(PRESETS[presetKey]);
-  sim.pour({ seed: seed++, intro, amount });
+  if (amount) pourSeed = nextSeed++;
+  sim.pour({ seed: pourSeed, intro, amount });
   applyQuality();
   introT = intro ? INTRO : 0;
   statsSeen = false;
@@ -218,8 +221,8 @@ function init() {
 }
 
 function bindPlatform() {
-  const block = (e) => { if (e.cancelable) e.preventDefault(); };
-  document.addEventListener('touchmove', block, { passive: false });
+  const block = (e) => { if (e.cancelable && e.target !== $('shareLink')) e.preventDefault(); };
+  document.addEventListener('touchmove', (e) => { if (!$('menu').contains(e.target)) block(e); }, { passive: false });
   for (const ev of ['gesturestart', 'gesturechange', 'gestureend', 'dblclick', 'contextmenu', 'selectstart', 'dragstart']) {
     document.addEventListener(ev, block, { passive: false });
   }
@@ -437,10 +440,40 @@ function toast(msg) {
   toast.h = setTimeout(() => t.classList.remove('show'), 4200);
 }
 
+async function shareSetup() {
+  const native = window.Capacitor?.isNativePlatform?.();
+  const base = native ? document.querySelector('link[rel="canonical"]').href : location.origin + location.pathname;
+  const url = new URL(base);
+  url.search = new URLSearchParams({ sand: presetKey, screen: screenKey, seed: pourSeed });
+  const data = { title: 'Sand', url: url.href };
+  const link = $('shareLink');
+  link.hidden = true;
+  try {
+    if (navigator.share && navigator.canShare?.(data) !== false) {
+      await navigator.share(data);
+      return;
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+  }
+  try {
+    await navigator.clipboard.writeText(url.href);
+    toast('Link copied');
+  } catch {
+    link.value = url.href;
+    link.hidden = false;
+    link.focus();
+    link.select();
+    link.scrollIntoView({ block: 'nearest' });
+    toast('Copy the selected link');
+  }
+}
+
 function buildMenu() {
   const sandEls = [$('sands'), $('introSands')];
   const screenEls = [$('screens'), $('introScreens')];
   const sync = () => {
+    $('shareLink').hidden = true;
     sandEls.forEach((el) => [...el.children].forEach((c) => c.classList.toggle('on', c.dataset.k === presetKey)));
     screenEls.forEach((el) => [...el.children].forEach((c) => c.classList.toggle('on', c.dataset.k === screenKey)));
   };
@@ -487,7 +520,13 @@ function buildMenu() {
   } else hb.remove();
   $('pour').onclick = () => { resetWorld(true); closeMenu(); };
   $('emptyPour').onclick = () => resetWorld(true);
-  $('menuBtn').onclick = (e) => { e.stopPropagation(); $('menu').classList.toggle('open'); };
+  $('share').onclick = shareSetup;
+  $('shareLink').onclick = () => $('shareLink').select();
+  $('menuBtn').onclick = (e) => {
+    e.stopPropagation();
+    $('shareLink').hidden = true;
+    $('menu').classList.toggle('open');
+  };
   $('menu').addEventListener('pointerdown', (e) => e.stopPropagation());
   $('intro').addEventListener('click', start);
   input.swallow = () => {
@@ -546,7 +585,7 @@ window.sand = {
     }
     gl.finish();
   },
-  reset(intro = false, s) { if (s !== undefined) seed = s; resetWorld(intro); },
+  reset(intro = false, s) { if (s !== undefined) nextSeed = s; resetWorld(intro); },
   setPreset(k) { presetKey = k; resetWorld(false); },
   setScreen(k) { screenKey = k; refreshScreen(); },
   look: () => renderer.look,
